@@ -4,54 +4,90 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Form Bridge</title>
+  <!-- LIFF SDK -->
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
-  <style>body{font-family:sans-serif;margin:24px} .hint{opacity:.7}</style>
+
+  <!-- 初回だけ出す注意カードのスタイル -->
+  <style>
+    body{font-family:sans-serif;margin:0}
+    #notice{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.4);z-index:9999;padding:16px}
+    #card{max-width:520px;background:#fff;border-radius:12px;padding:20px 16px;box-shadow:0 6px 20px rgba(0,0,0,.2)}
+    #card h3{margin:0 0 8px;font-size:18px}
+    #card p{margin:0 0 12px;line-height:1.6;font-size:14px}
+    #card .row{display:flex;gap:8px;justify-content:flex-end}
+    #card button{border:0;border-radius:8px;padding:10px 14px;font-size:14px;cursor:pointer}
+    #later{background:#eee}
+    #ok{background:#06c755;color:#fff}
+  </style>
 </head>
 <body>
-  <p>フォームを開いています…（開かない場合は下のリンクを押してください）</p>
-  <p class="hint"><a id="fallback" href="#" rel="noopener">リンクを開く</a></p>
+  <!-- 初回だけ表示する注意カード -->
+  <div id="notice" role="dialog" aria-modal="true">
+    <div id="card">
+      <h3>最初だけ認証のお願い</h3>
+      <p>フォームを開く前に「Ryuseiten LIFF Bridge」の認証画面が表示されます。<br>
+        「同意する」を押すとフォームが開き、<b>次回以降は表示されません</b>。外部ブラウザ（Safari/Chrome）で開きます。
+      </p>
+      <div class="row">
+        <button id="later">キャンセル</button>
+        <button id="ok">OK</button>
+      </div>
+    </div>
+  </div>
 
   <script>
-    // == 設定 ==
-    const LIFF_ID = "2008106448-X53GyyxW"; // ←②で発行された LIFF ID を入れる
+    // ===== 設定 =====
+    const LIFF_ID = "2008106448-X53GyyxW"; // ← あなたの LIFF ID
 
-    // 受け取った ?to= のURLを使う。安全のため簡易ホワイトリストで検証。
+    // 受け取った ?to= を検証して採用（ホワイトリスト方式）
     const params = new URLSearchParams(location.search);
-    const toRaw = params.get("to");
-    const allowHosts = [
-      "docs.google.com", // Googleフォーム
-      "forms.gle"        // 短縮URL
-    ];
+    const toRaw = params.get("to") || "https://www.google.com/";
+    // 必要に応じて開先ドメインを追加（例：公式サイトも常に外部にしたい場合）
+    const allowHosts = ["docs.google.com","forms.gle","suzuri.jp"]; // "ryuseiten.jp" などを追加可
 
-    function sanitizeUrl(u) {
-      try {
-        const url = new URL(u);
-        if (!allowHosts.some(h => url.hostname === h)) throw new Error("blocked host");
-        return url.toString();
-      } catch(e) {
-        return null;
-      }
+    // 開発/テスト用：?reset=1 で“既読”フラグを消す（テストしやすく）
+    if (params.get("reset") === "1") {
+      localStorage.removeItem("ryuseiten_auth_notice_seen");
     }
 
-    const target = sanitizeUrl(toRaw) || "https://www.google.com/"; // フォールバック
+    function sanitize(u){
+      try{
+        const x = new URL(u);
+        if(!allowHosts.includes(x.hostname)) throw new Error("blocked");
+        return x.toString();
+      }catch{
+        return "https://www.google.com/";
+      }
+    }
+    const target = sanitize(toRaw);
 
-    // フォールバックリンクをセット
-    document.getElementById("fallback").href = target;
+    const notice = document.getElementById("notice");
+    const openExternal = () => {
+      try { liff.openWindow({ url: target, external: true }); liff.closeWindow(); }
+      catch { location.replace(target); }
+    };
 
     (async () => {
-      try {
-        await liff.init({ liffId: LIFF_ID });
-        // LINE内なら外部ブラウザで開いて、タブを閉じる
-        if (liff.isInClient()) {
-          liff.openWindow({ url: target, external: true });
-          liff.closeWindow();
-        } else {
-          // LINE外（PCブラウザ等）は普通に遷移
-          location.replace(target);
-        }
-      } catch (e) {
-        // 失敗時はそのまま遷移
+      try { await liff.init({ liffId: LIFF_ID }); } catch {}
+      const inLine = (window.liff && liff.isInClient());
+      const seen = localStorage.getItem("ryuseiten_auth_notice_seen") === "1";
+
+      if (!inLine) { // LINE外（PCブラウザ等）は普通に遷移
         location.replace(target);
+        return;
+      }
+
+      if (!seen) {
+        // 初回だけ注意書きを表示
+        notice.style.display = "flex";
+        document.getElementById("ok").onclick = () => {
+          localStorage.setItem("ryuseiten_auth_notice_seen","1");
+          openExternal();
+        };
+        document.getElementById("later").onclick = () => { liff.closeWindow(); };
+      } else {
+        // 2回目以降は即外部ブラウザへ
+        openExternal();
       }
     })();
   </script>
